@@ -36,6 +36,8 @@ struct FileConfig {
 pub const DEFAULT_IDLE_STOP_SECS: u64 = 300;
 pub const DEFAULT_IDLE_ARCHIVE_SECS: u64 = 86_400;
 pub const DEFAULT_TICK_SECS: u64 = 5;
+/// Unix ドメインソケットのパスの上限(バイト)。macOS の `sun_path` は 104 バイトで、終端の NUL を含む。
+const MAX_SOCKET_PATH_BYTES: usize = 103;
 
 impl Config {
     /// 実際の環境(環境変数・ホームディレクトリ・物理メモリ)から読み込む。
@@ -88,6 +90,14 @@ impl Config {
             "idle_archive_secs ({}) must be >= idle_stop_secs ({})",
             cfg.idle_archive_secs,
             cfg.idle_stop_secs
+        );
+        // デーモンは DB やロックを作る前に、クライアントは接続を試みる前に失敗させる。
+        let socket_len = cfg.socket_path.as_os_str().len();
+        anyhow::ensure!(
+            socket_len <= MAX_SOCKET_PATH_BYTES,
+            "socket path is too long for a Unix domain socket: {} is {socket_len} bytes (max {MAX_SOCKET_PATH_BYTES}). \
+             Set ASB_SOCKET to a shorter path for both the daemon and the other commands",
+            cfg.socket_path.display()
         );
         Ok(cfg)
     }
@@ -170,6 +180,29 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().to_str().unwrap().to_string();
         assert!(Config::resolve(&env_of(&[("ASB_HOME", &home), ("ASB_TICK_SECS", "x")]), 8192).is_err());
+    }
+
+    #[test]
+    fn socket_path_length_limit_matches_the_os() {
+        use std::os::unix::net::SocketAddr;
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_str().unwrap().to_string();
+        for (len, ok) in [(MAX_SOCKET_PATH_BYTES, true), (MAX_SOCKET_PATH_BYTES + 1, false)] {
+            let sock = format!("/{}", "s".repeat(len - 1));
+            assert_eq!(SocketAddr::from_pathname(&sock).is_ok(), ok, "OS limit at {len}");
+            let r = Config::resolve(&env_of(&[("ASB_HOME", &home), ("ASB_SOCKET", &sock)]), 8192);
+            assert_eq!(r.is_ok(), ok, "config limit at {len}");
+        }
+    }
+
+    #[test]
+    fn short_asb_socket_allows_deep_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("h".repeat(MAX_SOCKET_PATH_BYTES));
+        let home = home.to_str().unwrap();
+        assert!(Config::resolve(&env_of(&[("ASB_HOME", home)]), 8192).is_err());
+        let cfg = Config::resolve(&env_of(&[("ASB_HOME", home), ("ASB_SOCKET", "/tmp/asb.sock")]), 8192).unwrap();
+        assert_eq!(cfg.socket_path, Path::new("/tmp/asb.sock"));
     }
 
     #[test]
