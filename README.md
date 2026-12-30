@@ -70,8 +70,10 @@ sandbox-nap rm box1                                               # コンテナ
 | 監視周期 | `ASB_TICK_SECS` | 5 |
 | hot の割当メモリ合計の上限 | `ASB_MAX_HOT_MEMORY_MB` | 物理メモリの 1/2 |
 | `container stop --time` | `ASB_STOP_TIMEOUT_SECS` | `container` の既定 |
-| ソケット | `ASB_SOCKET` | `<ASB_HOME>/asb.sock` |
+| ソケット(パスは 103 バイトまで) | `ASB_SOCKET` | `<ASB_HOME>/asb.sock` |
 | DB | `ASB_DB` | `<ASB_HOME>/asb.db` |
+
+ソケットのパスが 103 バイトを超えると(macOS の Unix ドメインソケットの上限)、どのコマンドも設定エラー(終了コード 1)になる。`ASB_HOME` を深い場所に置く場合は、デーモンと他のコマンドの両方で `ASB_SOCKET` に短いパスを指定する。
 
 設定ファイルの例:
 
